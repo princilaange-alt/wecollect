@@ -95,7 +95,7 @@ fun ProfileEditorDialog(
     val initialEmail = user?.email ?: ""
     val initialRole = user?.role ?: "ENQUETEUR"
     val initialStatut = user?.statut ?: "ACTIF"
-    val initialRegion = user?.region?.ifBlank { "Analamanga" } ?: "Analamanga"
+    val initialRegion = user?.region?.trim() ?: ""
     val initialMatricule = user?.matricule ?: ""
 
     var nom by remember { mutableStateOf(initialNom) }

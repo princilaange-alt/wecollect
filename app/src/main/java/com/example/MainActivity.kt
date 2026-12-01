@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
@@ -18,6 +19,8 @@ import androidx.core.content.ContextCompat
 import com.example.ui.SurveyApp
 import com.example.ui.SurveyViewModel
 import com.example.ui.theme.MyApplicationTheme
+import com.example.util.AndroidNotificationHelper
+import com.example.work.BackgroundSyncScheduler
 
 @SuppressLint("InvalidFragmentVersionForActivityResult")
 class MainActivity : ComponentActivity() {
@@ -26,44 +29,31 @@ class MainActivity : ComponentActivity() {
 
     private val requestPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
+    ) { _ ->
         // Permission handled
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AndroidNotificationHelper.ensureChannels(applicationContext)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 requestPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
-        try {
-            val constraints = androidx.work.Constraints.Builder()
-                .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
-                .build()
-            val periodicRequest = androidx.work.PeriodicWorkRequestBuilder<com.example.work.AnnouncementSyncWorker>(
-                15, java.util.concurrent.TimeUnit.MINUTES
-            )
-                .setConstraints(constraints)
-                .build()
-            androidx.work.WorkManager.getInstance(applicationContext).enqueueUniquePeriodicWork(
-                "AnnouncementSyncWork",
-                androidx.work.ExistingPeriodicWorkPolicy.KEEP,
-                periodicRequest
-            )
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
+        BackgroundSyncScheduler.ensureScheduled(applicationContext)
+        handleNotificationIntent(intent)
+
         try {
             // Edge-to-edge with transparent system bars and auto light/dark icons for clock, battery, network
             enableEdgeToEdge(
                 statusBarStyle = SystemBarStyle.auto(
-                    android.graphics.Color.TRANSPARENT,
-                    android.graphics.Color.TRANSPARENT
+                    Color.TRANSPARENT,
+                    Color.TRANSPARENT
                 ),
                 navigationBarStyle = SystemBarStyle.auto(
-                    android.graphics.Color.TRANSPARENT,
-                    android.graphics.Color.TRANSPARENT
+                    Color.TRANSPARENT,
+                    Color.TRANSPARENT
                 )
             )
         } catch (e: Exception) {
@@ -74,6 +64,29 @@ class MainActivity : ComponentActivity() {
             MyApplicationTheme(darkTheme = isDarkMode) {
                 SurveyApp(viewModel = viewModel)
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNotificationIntent(intent)
+    }
+
+    private fun handleNotificationIntent(intent: Intent?) {
+        intent ?: return
+        val targetTab = intent.getIntExtra(AndroidNotificationHelper.EXTRA_NAVIGATE_TAB, -1)
+        val questionnaireId = intent.getLongExtra(AndroidNotificationHelper.EXTRA_QUESTIONNAIRE_ID, -1L)
+        val annonceId = intent.getStringExtra(AndroidNotificationHelper.EXTRA_ANNONCE_ID)
+        if (targetTab >= 0 || questionnaireId > 0L || !annonceId.isNullOrBlank()) {
+            viewModel.handleNotificationTap(
+                targetTab = targetTab,
+                questionnaireId = questionnaireId,
+                annonceId = annonceId
+            )
+            intent.removeExtra(AndroidNotificationHelper.EXTRA_NAVIGATE_TAB)
+            intent.removeExtra(AndroidNotificationHelper.EXTRA_QUESTIONNAIRE_ID)
+            intent.removeExtra(AndroidNotificationHelper.EXTRA_ANNONCE_ID)
         }
     }
 

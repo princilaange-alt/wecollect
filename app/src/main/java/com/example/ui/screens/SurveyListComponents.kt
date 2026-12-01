@@ -25,11 +25,9 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -47,16 +45,12 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoStories
-import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Eco
 import androidx.compose.material.icons.filled.FilterListOff
 import androidx.compose.material.icons.filled.Groups
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -78,7 +72,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -97,8 +90,6 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.QuestionnaireEntity
 import com.example.data.model.SyncedAuditRecord
-import com.example.ui.components.SyncStatusBadge
-import com.example.ui.components.SyncVisualState
 import com.example.ui.components.pressScaleEffect
 import com.example.ui.theme.StatusError
 import com.example.ui.theme.StatusPending
@@ -590,7 +581,7 @@ private fun resolveQuestionnaireCategoryIcon(title: String): Pair<ImageVector, C
 }
 
 /**
- * Carte d'enquête terrain professionnelle avec données réelles (Répondant, Code, Lieu, Date, État Sync)
+ * Ligne compacte sans cadre ni bordure affichant uniquement le code unique, le nom et la date
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -608,7 +599,6 @@ fun EnqueteItemCard(
     onDelete: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val syncVisual = SyncVisualState.fromCode(enquete.syncStatus)
     val displayDate = formatSurveyDate(enquete.dateEnquete)
 
     val cleanCode = remember(enquete.codeUnique, enquete.idEnquete) {
@@ -635,336 +625,106 @@ fun EnqueteItemCard(
         ) raw else null
     }
 
-    val primaryTitle = cleanRespondentName ?: cleanCode
-    val initials = remember(primaryTitle, cleanRespondentName) {
-        if (cleanRespondentName != null) {
-            cleanRespondentName
-                .split(" ")
-                .filter { it.isNotBlank() }
-                .take(2)
-                .mapNotNull { it.firstOrNull()?.uppercaseChar() }
-                .joinToString("")
-                .ifBlank { "EQ" }
-        } else null
-    }
-
-    val locationLabel = remember(enquete.commune, enquete.region) {
-        listOfNotNull(
-            enquete.commune?.takeIf { it.isNotBlank() },
-            enquete.region?.takeIf { it.isNotBlank() }
-        ).joinToString(", ")
-    }
-
-    val isCompleted = enquete.statut.equals("TERMINE", ignoreCase = true) ||
-        enquete.statut.equals("TERMINEE", ignoreCase = true) ||
-        enquete.statut.equals("VALIDE", ignoreCase = true) ||
-        enquete.statut.equals("VALIDEE", ignoreCase = true)
-
-    val cardBg by animateColorAsState(
+    val rowBg by animateColorAsState(
         targetValue = when {
-            isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
-            isHighlighted -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.18f)
-            else -> MaterialTheme.colorScheme.surface
+            isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+            isHighlighted -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.12f)
+            else -> Color.Transparent
         },
         animationSpec = tween(180),
-        label = "card_bg"
+        label = "row_bg"
     )
 
-    val cardBorderColor by animateColorAsState(
-        targetValue = if (isSelected) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-        },
-        animationSpec = tween(180),
-        label = "card_border"
-    )
-
-    val infiniteTransition = rememberInfiniteTransition(label = "card_sync_spin")
-    val spinAngle by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "spin_angle"
-    )
-
-    Surface(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .pressScaleEffect(0.985f)
-            .testTag("enquete_item_card_${enquete.idEnquete}"),
-        shape = RoundedCornerShape(18.dp),
-        color = cardBg,
-        tonalElevation = if (isSelected) 3.dp else 1.dp,
-        shadowElevation = if (isSelected) 4.dp else 1.5.dp,
-        border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, cardBorderColor)
+            .background(rowBg)
+            .combinedClickable(
+                onClick = {
+                    if (isSelectionMode) onToggleSelect() else onViewDetail()
+                },
+                onLongClick = onLongClick
+            )
+            .testTag("enquete_item_card_${enquete.idEnquete}")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(IntrinsicSize.Min)
-                .clip(RoundedCornerShape(18.dp))
-                .combinedClickable(
-                    onClick = {
-                        if (isSelectionMode) onToggleSelect() else onViewDetail()
-                    },
-                    onLongClick = onLongClick
-                )
+                .padding(horizontal = 4.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left Vertical Sync Accent Strip
-            Box(
-                modifier = Modifier
-                    .width(5.dp)
-                    .fillMaxHeight()
-                    .background(syncVisual.accentColor)
-            )
+            if (isSelectionMode) {
+                Box(
+                    modifier = Modifier
+                        .padding(end = 10.dp)
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent)
+                        .border(
+                            1.8.dp,
+                            if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                            CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Sélectionné",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
 
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 14.dp, vertical = 13.dp)
-            ) {
-                // Top Row: Avatar/Checkbox + Title/Code + Sync Badge
+            Column(modifier = Modifier.weight(1f)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (isSelectionMode) {
-                        Box(
-                            modifier = Modifier
-                                .padding(end = 10.dp)
-                                .size(26.dp)
-                                .clip(CircleShape)
-                                .background(if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent)
-                                .border(
-                                    2.dp,
-                                    if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                                    CircleShape
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = "Sélectionné",
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
-                        }
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(RoundedCornerShape(13.dp))
-                                .background(syncVisual.accentColor.copy(alpha = 0.12f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (initials != null) {
-                                Text(
-                                    text = initials,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = syncVisual.accentColor
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.Person,
-                                    contentDescription = null,
-                                    tint = syncVisual.accentColor,
-                                    modifier = Modifier.size(21.dp)
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                    }
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = primaryTitle,
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f)
-                            ) {
-                                Text(
-                                    text = cleanCode,
-                                    fontSize = 10.5.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = if (isCompleted) {
-                                    StatusSuccess.copy(alpha = 0.12f)
-                                } else {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-                                }
-                            ) {
-                                Text(
-                                    text = if (isCompleted) "Terminée" else "En cours",
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isCompleted) StatusSuccess else MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.width(8.dp))
-
-                    SyncStatusBadge(
-                        status = enquete.syncStatus,
-                        isSyncing = isSyncing,
-                        isCompact = true
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Metadata Row: Date + Geographic Location
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.CalendarToday,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = displayDate,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    if (locationLabel.isNotBlank()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f, fill = false)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.LocationOn,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(13.5.dp)
-                            )
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text(
-                                text = locationLabel,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                    thickness = 0.8.dp
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Card Footer: Questionnaire tag + Quick Action Cue
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
                     Text(
-                        text = enquete.questionnaireTitre?.takeIf { it.isNotBlank() } ?: "Fiche #${enquete.idEnquete}",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = cleanRespondentName ?: cleanCode,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = if (cleanRespondentName == null) FontFamily.Monospace else FontFamily.Default,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .weight(1f)
-                            .padding(end = 8.dp)
+                            .padding(end = 12.dp)
                     )
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (enquete.syncStatus != "SYNCHRONISEE" && !isSelectionMode) {
-                            Surface(
-                                onClick = onSync,
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
-                                modifier = Modifier.pressScaleEffect(0.92f)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Sync,
-                                        contentDescription = "Synchroniser",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier
-                                            .size(13.dp)
-                                            .then(if (isSyncing) Modifier.rotate(spinAngle) else Modifier)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = "Sync",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                        }
+                    Text(
+                        text = displayDate,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
 
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "Détails",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = "Voir les détails",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-                    }
+                if (cleanRespondentName != null) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = cleanCode,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
+
+        HorizontalDivider(
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+            thickness = 0.6.dp
+        )
     }
 }
 

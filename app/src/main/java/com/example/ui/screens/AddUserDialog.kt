@@ -156,7 +156,7 @@ fun AddUserDialog(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Hampiditra mpampiasa vaovao",
+                                    text = "Créer un nouveau compte utilisateur",
                                     fontSize = 12.sp,
                                     color = Color(0xFF64748B)
                                 )

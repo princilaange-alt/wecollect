@@ -90,6 +90,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -138,6 +139,10 @@ fun ProfileScreen(
     val loggedInUser by viewModel.loggedInUser.collectAsState()
     val currentUser by viewModel.currentUser.collectAsState()
     val activeUser = loggedInUser ?: currentUser
+
+    LaunchedEffect(activeUser?.idUser) {
+        viewModel.refreshLoggedInUser()
+    }
     val questionnaire by viewModel.questionnaire.collectAsState()
     val isPullingForm by viewModel.isPullingForm.collectAsState()
     val isSyncing by viewModel.isSyncing.collectAsState()
@@ -404,7 +409,7 @@ fun ProfileScreen(
                     AcademicInfoItem(
                         icon = Icons.Default.Fingerprint,
                         label = "Matricule",
-                        value = activeUser?.matricule?.takeIf { it.isNotBlank() } ?: ""
+                        value = activeUser?.matricule?.takeIf { it.isNotBlank() } ?: "Non renseigné"
                     )
 
                     Spacer(modifier = Modifier.height(18.dp))
@@ -413,7 +418,7 @@ fun ProfileScreen(
                     AcademicInfoItem(
                         icon = Icons.Default.Place,
                         label = "Région d'affectation",
-                        value = activeUser?.region?.ifBlank { "Analamanga" } ?: "Analamanga"
+                        value = activeUser?.region?.takeIf { it.isNotBlank() } ?: "Non renseignée"
                     )
 
                     Spacer(modifier = Modifier.height(18.dp))

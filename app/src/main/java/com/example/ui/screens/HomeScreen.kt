@@ -209,6 +209,7 @@ fun HomeScreen(
     val isPullingForm by viewModel.isPullingForm.collectAsState()
     val isSyncing by viewModel.isSyncing.collectAsState()
     val statusChangeNotification by viewModel.statusChangeNotification.collectAsState()
+    val pendingOpenedAnnonceId by viewModel.pendingOpenedAnnonceId.collectAsState()
 
     val isCurrentlyLoading = isRefreshingData || isPullingForm || isSyncing
 
@@ -325,6 +326,16 @@ fun HomeScreen(
                 (it.authorName?.lowercase()?.contains(q) == true) ||
                 it.priority.lowercase().contains(q)
             }
+        }
+    }
+
+    LaunchedEffect(pendingOpenedAnnonceId, announcementsList) {
+        val targetId = pendingOpenedAnnonceId ?: return@LaunchedEffect
+        val matched = announcementsList.firstOrNull { it.idAnnonce == targetId }
+        if (matched != null) {
+            viewModel.markAnnonceAsRead(targetId)
+            selectedAnnouncementToPreview = matched
+            viewModel.clearPendingOpenedAnnonceId()
         }
     }
 

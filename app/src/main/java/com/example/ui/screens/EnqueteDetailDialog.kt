@@ -365,6 +365,18 @@ fun EnqueteDetailDialog(
                                 }
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                                 DetailRowItem(
+                                    icon = Icons.Default.Badge,
+                                    label = "Code unique",
+                                    value = cleanCode
+                                )
+                                if (hasRespondentName) {
+                                    DetailRowItem(
+                                        icon = Icons.Default.Person,
+                                        label = "Répondant",
+                                        value = rawNom
+                                    )
+                                }
+                                DetailRowItem(
                                     icon = Icons.AutoMirrored.Filled.Article,
                                     label = "Questionnaire",
                                     value = qTitre
@@ -378,6 +390,18 @@ fun EnqueteDetailDialog(
                                     icon = Icons.Default.PersonOutline,
                                     label = "Enquêteur",
                                     value = enqueteur
+                                )
+                                val isCompleted = detail.enquete.statut.equals("TERMINE", ignoreCase = true) ||
+                                    detail.enquete.statut.equals("TERMINEE", ignoreCase = true) ||
+                                    detail.enquete.statut.equals("VALIDE", ignoreCase = true) ||
+                                    detail.enquete.statut.equals("VALIDEE", ignoreCase = true)
+                                DetailRowItem(
+                                    icon = Icons.Default.CheckCircle,
+                                    label = "Statut",
+                                    value = if (isCompleted) "Terminée" else detail.enquete.statut.ifBlank { "En cours" },
+                                    isPill = true,
+                                    pillBgColor = if (isCompleted) Color(0xFFDCFCE7) else Color(0xFFDBEAFE),
+                                    pillTextColor = if (isCompleted) Color(0xFF16A34A) else Color(0xFF1D4ED8)
                                 )
                             }
                         }

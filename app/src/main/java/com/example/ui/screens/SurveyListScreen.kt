@@ -336,7 +336,7 @@ fun SurveyListScreen(
                                     top = 4.dp,
                                     bottom = 24.dp
                                 ),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 // Search Bar
                                 item(key = "search_bar") {

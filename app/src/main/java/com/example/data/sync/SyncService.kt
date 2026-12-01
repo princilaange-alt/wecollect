@@ -330,12 +330,7 @@ class SyncService(private val repository: SurveyRepository) {
                     }
                 }
 
-                // Mettre à jour l'ID personne localement si nécessaire pour harmonisation parfaite
-                if (remotePersonId != detail.enquete.idPersonne) {
-                    try {
-                        repository.updateEnquetePersonneId(detail.enquete.idEnquete, remotePersonId)
-                    } catch (_: Exception) {}
-                }
+                // L'ID personne local reste inchangé pour préserver l'intégrité des relations SQLite locales
             } catch (e: Exception) {
                 Log.w("SyncService", "Personne sync warning for $cleanCode: ${e.message}")
             }
@@ -430,17 +425,18 @@ class SyncService(private val repository: SurveyRepository) {
 
             val finalEnqueteId = remoteEnqueteId ?: detail.enquete.idEnquete
 
-            // 3. Préparer l'ensemble des réponses avec garantie absolue de non-perte de données
-            val effectiveResponses = if (detail.reponses.isEmpty() && !detail.enquete.responsesJson.isNullOrBlank()) {
+            // 3. Préparer l'ensemble des réponses en fusionnant la table reponses et responsesJson
+            val effectiveResponses = detail.reponses.toMutableList()
+            if (!detail.enquete.responsesJson.isNullOrBlank()) {
                 try {
                     val jsonMap = JSONObject(detail.enquete.responsesJson)
-                    val parsedList = mutableListOf<com.example.data.model.ReponseWithQuestion>()
+                    val existingQIds = effectiveResponses.map { it.reponse.idQuestion }.toSet()
                     val keys = jsonMap.keys()
                     while (keys.hasNext()) {
                         val keyStr = keys.next()
                         val qId = keyStr.toLongOrNull()
                         val valStr = jsonMap.optString(keyStr, "")
-                        if (qId != null && valStr.isNotBlank()) {
+                        if (qId != null && valStr.isNotBlank() && !existingQIds.contains(qId)) {
                             val rep = ReponseEntity(
                                 idEnquete = detail.enquete.idEnquete,
                                 idQuestion = qId,
@@ -452,15 +448,12 @@ class SyncService(private val repository: SurveyRepository) {
                                 libelle = "Question #$qId",
                                 type = "TEXTE"
                             )
-                            parsedList.add(com.example.data.model.ReponseWithQuestion(reponse = rep, question = qEntity))
+                            effectiveResponses.add(
+                                com.example.data.model.ReponseWithQuestion(reponse = rep, question = qEntity)
+                            )
                         }
                     }
-                    parsedList
-                } catch (_: Exception) {
-                    detail.reponses
-                }
-            } else {
-                detail.reponses
+                } catch (_: Exception) {}
             }
 
             if (effectiveResponses.isNotEmpty()) {
@@ -686,7 +679,7 @@ class SyncService(private val repository: SurveyRepository) {
                 val usersDeferred = async(Dispatchers.IO) {
                     val list = mutableListOf<UserEntity>()
                     try {
-                        val req = Request.Builder()
+                        var req = Request.Builder()
                             .url("$cleanUrl/rest/v1/users?select=*")
                             .addHeader("apikey", supabaseAnonKey)
                             .addHeader("Authorization", "Bearer $supabaseAnonKey")
@@ -694,7 +687,18 @@ class SyncService(private val repository: SurveyRepository) {
                             .addHeader("Pragma", "no-cache")
                             .get()
                             .build()
-                        val resp = client.newCall(req).execute()
+                        var resp = client.newCall(req).execute()
+                        if (!resp.isSuccessful && resp.code == 404) {
+                            req = Request.Builder()
+                                .url("$cleanUrl/rest/v1/utilisateurs?select=*")
+                                .addHeader("apikey", supabaseAnonKey)
+                                .addHeader("Authorization", "Bearer $supabaseAnonKey")
+                                .addHeader("Cache-Control", "no-cache, no-store, must-revalidate")
+                                .addHeader("Pragma", "no-cache")
+                                .get()
+                                .build()
+                            resp = client.newCall(req).execute()
+                        }
                         if (resp.isSuccessful) {
                             val arr = JSONArray(resp.body?.string() ?: "[]")
                             for (i in 0 until arr.length()) {
@@ -706,9 +710,16 @@ class SyncService(private val repository: SurveyRepository) {
                                     else -> null
                                 }
                                 val rawStatut = extractUserStatut(obj)
+                                val rawRegion = extractUserRegion(obj)
+                                val rawMatricule = extractUserMatricule(obj)
                                 list.add(
                                     UserEntity(
-                                        idUser = if (obj.has("id_user")) obj.getLong("id_user") else obj.optLong("id", (i + 1).toLong()),
+                                        idUser = when {
+                                            obj.has("id_user") && !obj.isNull("id_user") -> obj.optLong("id_user", (i + 1).toLong())
+                                            obj.has("id") && !obj.isNull("id") -> obj.optLong("id", (i + 1).toLong())
+                                            obj.has("user_id") && !obj.isNull("user_id") -> obj.optLong("user_id", (i + 1).toLong())
+                                            else -> (i + 1).toLong()
+                                        },
                                         nom = obj.optString("nom", "Nom"),
                                         prenom = obj.optString("prenom", "Prénom"),
                                         email = obj.optString("email", "user$i@survey.mg"),
@@ -716,6 +727,8 @@ class SyncService(private val repository: SurveyRepository) {
                                         motDePasse = if (obj.isNull("mot_de_passe")) null else obj.getString("mot_de_passe"),
                                         role = obj.optString("role", "ENQUETEUR"),
                                         statut = rawStatut,
+                                        region = rawRegion,
+                                        matricule = rawMatricule,
                                         photo = rawPhoto,
                                         photoUrl = rawPhotoUrl,
                                         createdAt = obj.optString("created_at", System.currentTimeMillis().toString()),
@@ -1822,11 +1835,17 @@ class SyncService(private val repository: SurveyRepository) {
                             !matchedObj.isNull("photo") -> matchedObj.optString("photo").takeIf { it.isNotBlank() }
                             else -> null
                         }
+                        val rawRegion = extractUserRegion(matchedObj)
+                        val rawMatricule = extractUserMatricule(matchedObj)
+                        val rawPhone = if (matchedObj.isNull("telephone")) null else matchedObj.optString("telephone").takeIf { it.isNotBlank() }
                         val updated = user.copy(
                             nom = matchedObj.optString("nom", user.nom),
                             prenom = matchedObj.optString("prenom", user.prenom),
+                            telephone = rawPhone ?: user.telephone,
                             role = matchedObj.optString("role", user.role).uppercase(),
                             statut = "ACTIF",
+                            region = rawRegion,
+                            matricule = rawMatricule ?: user.matricule,
                             photo = rawPhoto ?: user.photo,
                             photoUrl = rawPhotoUrl ?: user.photoUrl
                         )
@@ -1894,8 +1913,8 @@ class SyncService(private val repository: SurveyRepository) {
                         obj.has("user_id") && !obj.isNull("user_id") -> obj.optLong("user_id", (i + 1).toLong())
                         else -> (i + 1).toLong()
                     }
-                    val rawRegion = if (obj.isNull("region") || obj.optString("region").isBlank()) "Analamanga" else obj.optString("region")
-                    val rawMatricule = if (obj.isNull("matricule") || obj.optString("matricule").isBlank()) null else obj.optString("matricule")
+                    val rawRegion = extractUserRegion(obj)
+                    val rawMatricule = extractUserMatricule(obj)
 
                     val user = UserEntity(
                         idUser = idUser,
@@ -1925,11 +1944,35 @@ class SyncService(private val repository: SurveyRepository) {
     }
 
     companion object {
-        /**
-         * Famakafakana ny satan'ny kaonty avy amin'ny JSON Supabase na SQLite
-         * Mandray an-tanana ny tranga rehetra (boolean, int, text, anarana samihafa toy ny:
-         * statut, status, etat, is_active, actif, active, enabled, compte_actif, sns.)
-         */
+        fun extractUserRegion(obj: JSONObject): String {
+            val keys = listOf(
+                "region", "region_affectation", "regionAffectation",
+                "region_name", "affectation", "zone", "province"
+            )
+            for (key in keys) {
+                if (obj.has(key) && !obj.isNull(key)) {
+                    val v = obj.optString(key, "").trim()
+                    if (v.isNotBlank() && !v.equals("null", ignoreCase = true)) {
+                        return v
+                    }
+                }
+            }
+            return ""
+        }
+
+        fun extractUserMatricule(obj: JSONObject): String? {
+            val keys = listOf("matricule", "code_agent", "matricule_agent", "code_enqueteur")
+            for (key in keys) {
+                if (obj.has(key) && !obj.isNull(key)) {
+                    val v = obj.optString(key, "").trim()
+                    if (v.isNotBlank() && !v.equals("null", ignoreCase = true)) {
+                        return v
+                    }
+                }
+            }
+            return null
+        }
+
         /**
          * Famakafakana ny satan'ny kaonty avy amin'ny JSON Supabase na SQLite
          * Mandray an-tanana ny tranga rehetra (boolean, int, text, anarana samihafa toy ny:
@@ -2207,8 +2250,8 @@ class SyncService(private val repository: SurveyRepository) {
                                 else -> null
                             }
 
-                            val rawRegion = if (obj.isNull("region") || obj.optString("region").isBlank()) "Analamanga" else obj.optString("region")
-                            val rawMatricule = if (obj.isNull("matricule") || obj.optString("matricule").isBlank()) null else obj.optString("matricule")
+                            val rawRegion = extractUserRegion(obj)
+                            val rawMatricule = extractUserMatricule(obj)
 
                             val onlineUser = UserEntity(
                                 idUser = userId,
@@ -2668,7 +2711,7 @@ class SyncService(private val repository: SurveyRepository) {
                 if (user.telephone != null) put("telephone", user.telephone)
                 put("role", user.role)
                 put("statut", user.statut)
-                put("region", user.region.ifBlank { "Analamanga" })
+                if (user.region.isNotBlank()) put("region", user.region)
                 if (user.matricule != null) put("matricule", user.matricule)
                 if (user.photo != null) put("photo", user.photo)
                 if (user.photoUrl != null) put("photo_url", user.photoUrl)

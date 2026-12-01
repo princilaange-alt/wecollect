@@ -142,12 +142,6 @@ class SurveyRepository(private val surveyDao: SurveyDao, private val context: Co
         if (result.photo.isNullOrBlank() && existing?.photo?.isNotBlank() == true) {
             result = result.copy(photo = existing.photo)
         }
-        if (result.region.isBlank() && existing?.region?.isNotBlank() == true) {
-            result = result.copy(region = existing.region)
-        }
-        if (result.matricule.isNullOrBlank() && existing?.matricule?.isNotBlank() == true) {
-            result = result.copy(matricule = existing.matricule)
-        }
         surveyDao.insertUser(result)
         if (result.email.isNotBlank()) {
             surveyDao.updateUserStatutByEmail(result.email, result.statut)
@@ -245,87 +239,6 @@ class SurveyRepository(private val surveyDao: SurveyDao, private val context: Co
                     existingEnquete = existingEnquete,
                     existingPersonne = personne
                 )
-            }
-        }
-
-        // 2. Scan Room for critical fields like telephone number, CIN, passport, or unique identifier
-        for ((qId, value) in responses) {
-            val cleanVal = value.trim()
-            if (cleanVal.isBlank()) continue
-
-            val qEntity = surveyDao.getQuestionById(qId)
-            val qLabel = qEntity?.libelle ?: ""
-            val qLabelLower = qLabel.lowercase()
-            val isPhoneField = qEntity?.type == "TELEPHONE" ||
-                    qLabelLower.contains("téléphone") || qLabelLower.contains("telephone") ||
-                    qLabelLower.contains("contact") || qLabelLower.contains("finday") ||
-                    qLabelLower.contains("mobile")
-
-            val isCinField = qLabelLower.contains("cin") || qLabelLower.contains("carte d'identité") || qLabelLower.contains("carte d'identite")
-            val isPassportField = qLabelLower.contains("passeport") || qLabelLower.contains("passport")
-            val isCriticalIdentifier = isCinField || isPassportField || qEntity?.estCodeUnique == true ||
-                    qLabelLower.contains("identifiant") || qLabelLower.contains("nif") || qLabelLower.contains("stat")
-
-            // A. Check phone duplicate
-            if (isPhoneField || (cleanVal.length in 8..15 && cleanVal.replace("+", "").all { it.isDigit() })) {
-                val normPhone = normalizePhoneNumber(cleanVal)
-                if (normPhone.length >= 8) {
-                    val phoneDup = surveyDao.findExistingSurveyByPhone(cleanVal, normPhone)
-                    if (phoneDup != null && !phoneDup.code_unique.equals(cleanCode, ignoreCase = true)) {
-                        val fieldName = phoneDup.question_libelle ?: qLabel.ifBlank { "Numéro de téléphone" }
-                        return com.example.data.model.LocalDuplicateCheckResult(
-                            hasDuplicate = true,
-                            duplicateType = com.example.data.model.LocalDuplicateCheckResult.DuplicateType.PHONE_OR_IDENTIFIER_DUPLICATE,
-                            duplicateMessage = "Doublon détecté sur le champ critique « $fieldName » : Le numéro « $cleanVal » est déjà associé à l'enquête #${phoneDup.id_enquete} du ${phoneDup.date_enquete ?: "récente"} (Code: ${phoneDup.code_unique}).",
-                            conflictingField = fieldName,
-                            conflictingValue = cleanVal,
-                            conflictingCode = phoneDup.code_unique,
-                            conflictingDate = phoneDup.date_enquete,
-                            conflictingEnqueteId = phoneDup.id_enquete
-                        )
-                    }
-                }
-            }
-
-            // B. Check CIN, Passport, or critical identifier duplicate
-            if (isCriticalIdentifier) {
-                val normVal = cleanVal.replace(" ", "").replace("-", "")
-                val idDup = surveyDao.findExistingSurveyByCriticalValue(
-                    questionId = qId,
-                    value = cleanVal,
-                    normalizedValue = normVal,
-                    isCinQuestion = if (isCinField) 1 else 0,
-                    isPassportQuestion = if (isPassportField) 1 else 0
-                )
-                if (idDup != null && !idDup.code_unique.equals(cleanCode, ignoreCase = true)) {
-                    val fieldName = idDup.question_libelle ?: qLabel.ifBlank { "ID unique" }
-                    return com.example.data.model.LocalDuplicateCheckResult(
-                        hasDuplicate = true,
-                        duplicateType = com.example.data.model.LocalDuplicateCheckResult.DuplicateType.PHONE_OR_IDENTIFIER_DUPLICATE,
-                        duplicateMessage = "Doublon détecté sur le champ critique « $fieldName » : La valeur « $cleanVal » est déjà enregistrée dans l'enquête #${idDup.id_enquete} (Code: ${idDup.code_unique}).",
-                        conflictingField = fieldName,
-                        conflictingValue = cleanVal,
-                        conflictingCode = idDup.code_unique,
-                        conflictingDate = idDup.date_enquete,
-                        conflictingEnqueteId = idDup.id_enquete
-                    )
-                }
-            }
-
-            // C. General identifier check for responses >= 8 chars
-            if (cleanVal.length >= 8) {
-                val existingCode = surveyDao.findExistingCodeByResponseValue(qId, cleanVal)
-                if (existingCode != null && !existingCode.equals(cleanCode, ignoreCase = true)) {
-                    val fieldName = qLabel.ifBlank { "Identifiant / Réponse unique" }
-                    return com.example.data.model.LocalDuplicateCheckResult(
-                        hasDuplicate = true,
-                        duplicateType = com.example.data.model.LocalDuplicateCheckResult.DuplicateType.PHONE_OR_IDENTIFIER_DUPLICATE,
-                        duplicateMessage = "Doublon détecté sur le champ « $fieldName » : La valeur « $cleanVal » est déjà associée au code « $existingCode ».",
-                        conflictingField = fieldName,
-                        conflictingValue = cleanVal,
-                        conflictingCode = existingCode
-                    )
-                }
             }
         }
 
@@ -664,20 +577,20 @@ class SurveyRepository(private val surveyDao: SurveyDao, private val context: Co
     suspend fun getEnqueteDetail(enqueteId: Long): EnqueteDetail? {
         val enquete = surveyDao.getEnqueteById(enqueteId) ?: return null
         val personne = surveyDao.getPersonneById(enquete.idPersonne)
-        var reponses = surveyDao.getReponsesForEnquete(enqueteId)
+        val reponsesList = surveyDao.getReponsesForEnquete(enqueteId).toMutableList()
         val allQuestionsWithOptions = surveyDao.getAllQuestionsWithOptionsDirect()
 
-        if (reponses.isEmpty() && !enquete.responsesJson.isNullOrBlank()) {
+        if (!enquete.responsesJson.isNullOrBlank()) {
             try {
                 val jsonMap = org.json.JSONObject(enquete.responsesJson)
-                val fallbackList = mutableListOf<ReponseEntity>()
+                val existingQIds = reponsesList.map { it.idQuestion }.toSet()
                 val keys = jsonMap.keys()
                 while (keys.hasNext()) {
                     val keyStr = keys.next()
                     val qId = keyStr.toLongOrNull()
                     val valStr = jsonMap.optString(keyStr, "")
-                    if (qId != null && valStr.isNotBlank()) {
-                        fallbackList.add(
+                    if (qId != null && valStr.isNotBlank() && !existingQIds.contains(qId)) {
+                        reponsesList.add(
                             ReponseEntity(
                                 idEnquete = enqueteId,
                                 idQuestion = qId,
@@ -686,11 +599,10 @@ class SurveyRepository(private val surveyDao: SurveyDao, private val context: Co
                         )
                     }
                 }
-                reponses = fallbackList
             } catch (_: Exception) {}
         }
 
-        var reponsesWithQuestions = reponses.map { rep ->
+        val reponsesWithQuestions = reponsesList.map { rep ->
             val qOpt = allQuestionsWithOptions.firstOrNull { it.question.idQuestion == rep.idQuestion }
             val qEntity = qOpt?.question ?: surveyDao.getQuestionById(rep.idQuestion) ?: QuestionEntity(
                 idQuestion = rep.idQuestion,
@@ -714,7 +626,7 @@ class SurveyRepository(private val surveyDao: SurveyDao, private val context: Co
                 question = qEntity,
                 option = optEntity
             )
-        }
+        }.sortedWith(compareBy({ it.question.ordre }, { it.reponse.idQuestion }))
 
         val questionnaire = surveyDao.getQuestionnaireById(enquete.idQuestionnaire)
         val enqueteur = surveyDao.getUserById(enquete.idEnqueteur)
@@ -880,6 +792,42 @@ class SurveyRepository(private val surveyDao: SurveyDao, private val context: Co
         } catch (_: Exception) {}
     }
 
+    private suspend fun safeUpsertQuestionnaire(q: QuestionnaireEntity) {
+        val existing = surveyDao.getQuestionnaireById(q.idQuestionnaire)
+        if (existing != null) {
+            surveyDao.updateQuestionnaire(q)
+        } else {
+            val rowId = surveyDao.insertQuestionnaireIgnore(q)
+            if (rowId == -1L) {
+                surveyDao.updateQuestionnaire(q)
+            }
+        }
+    }
+
+    private suspend fun safeUpsertQuestion(q: QuestionEntity) {
+        val existing = surveyDao.getQuestionById(q.idQuestion)
+        if (existing != null) {
+            surveyDao.updateQuestion(q)
+        } else {
+            val rowId = surveyDao.insertQuestionIgnore(q)
+            if (rowId == -1L) {
+                surveyDao.updateQuestion(q)
+            }
+        }
+    }
+
+    private suspend fun safeUpsertOption(opt: OptionEntity) {
+        val existing = surveyDao.getOptionById(opt.idOption)
+        if (existing != null) {
+            surveyDao.updateOption(opt)
+        } else {
+            val rowId = surveyDao.insertOptionIgnore(opt)
+            if (rowId == -1L) {
+                surveyDao.updateOption(opt)
+            }
+        }
+    }
+
     suspend fun reconcileQuestionsForQuestionnaire(
         questionnaireId: Long,
         questions: List<QuestionEntity>,
@@ -890,23 +838,29 @@ class SurveyRepository(private val surveyDao: SurveyDao, private val context: Co
             if (qIds.isNotEmpty()) {
                 surveyDao.deleteRemovedQuestionsForQuestionnaire(questionnaireId, qIds)
                 surveyDao.deleteOrphanOptions()
-                surveyDao.insertQuestions(questions)
+                for (q in questions) {
+                    try {
+                        safeUpsertQuestion(q)
+                    } catch (_: Exception) {}
+                }
             } else {
                 surveyDao.deleteAllUnusedQuestionsForQuestionnaire(questionnaireId)
                 surveyDao.deleteOrphanOptions()
             }
-            if (options.isNotEmpty()) {
-                surveyDao.insertOptions(options)
+            for (opt in options) {
+                try {
+                    safeUpsertOption(opt)
+                } catch (_: Exception) {}
             }
         } catch (_: Exception) {
             for (q in questions) {
                 try {
-                    surveyDao.insertQuestion(q)
+                    safeUpsertQuestion(q)
                 } catch (_: Exception) {}
             }
             for (opt in options) {
                 try {
-                    surveyDao.insertOption(opt)
+                    safeUpsertOption(opt)
                 } catch (_: Exception) {}
             }
         }
@@ -944,20 +898,16 @@ class SurveyRepository(private val surveyDao: SurveyDao, private val context: Co
             }
         }
 
-        // Sauvegarder dans SQLite (Room)
-        try {
-            if (nonDraftQuestionnaires.isNotEmpty()) {
-                surveyDao.insertQuestionnaires(nonDraftQuestionnaires)
-            }
-            if (draftQuestionnaires.isNotEmpty()) {
-                surveyDao.insertQuestionnaires(draftQuestionnaires.map { it.copy(statut = "BROUILLON") })
-            }
-        } catch (e: Exception) {
-            for (q in questionnaires) {
-                try {
-                    surveyDao.insertQuestionnaire(q)
-                } catch (_: Exception) {}
-            }
+        // Sauvegarder dans SQLite (Room) sans écrasement destructif (UPDATE / INSERT IGNORE)
+        for (q in nonDraftQuestionnaires) {
+            try {
+                safeUpsertQuestionnaire(q)
+            } catch (_: Exception) {}
+        }
+        for (q in draftQuestionnaires) {
+            try {
+                safeUpsertQuestionnaire(q.copy(statut = "BROUILLON"))
+            } catch (_: Exception) {}
         }
 
         if (questionsSynced) {
@@ -985,28 +935,19 @@ class SurveyRepository(private val surveyDao: SurveyDao, private val context: Co
                     }
                 }
                 surveyDao.deleteOrphanOptions()
-                if (safeQuestions.isNotEmpty()) {
-                    surveyDao.insertQuestions(safeQuestions)
-                }
-            } catch (e: Exception) {
-                for (q in safeQuestions) {
-                    try {
-                        surveyDao.insertQuestion(q)
-                    } catch (_: Exception) {}
-                }
+            } catch (_: Exception) {}
+
+            for (q in safeQuestions) {
+                try {
+                    safeUpsertQuestion(q)
+                } catch (_: Exception) {}
             }
         }
 
-        if (options.isNotEmpty()) {
+        for (opt in options) {
             try {
-                surveyDao.insertOptions(options)
-            } catch (e: Exception) {
-                for (opt in options) {
-                    try {
-                        surveyDao.insertOption(opt)
-                    } catch (_: Exception) {}
-                }
-            }
+                safeUpsertOption(opt)
+            } catch (_: Exception) {}
         }
     }
 
@@ -1133,20 +1074,209 @@ class SurveyRepository(private val surveyDao: SurveyDao, private val context: Co
     suspend fun getAllOptionsList(): List<OptionEntity> = surveyDao.getAllOptionsList()
     suspend fun getAllEnquetesList(): List<EnqueteEntity> = surveyDao.getAllEnquetesList()
 
+    private fun mergeResponsesJson(
+        existingJson: String?,
+        incomingJson: String? = null,
+        extraValues: Map<Long, String?> = emptyMap()
+    ): String? {
+        val merged = org.json.JSONObject()
+
+        fun populateFromJson(raw: String?, overwriteExisting: Boolean) {
+            if (raw.isNullOrBlank()) return
+            try {
+                val obj = org.json.JSONObject(raw)
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = obj.optString(k, "").trim()
+                    if (v.isNotBlank()) {
+                        val current = merged.optString(k, "").trim()
+                        if (overwriteExisting || current.isBlank()) {
+                            merged.put(k, v)
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+
+        // Existing local values take precedence so local paths/answers are never erased
+        populateFromJson(existingJson, overwriteExisting = true)
+        populateFromJson(incomingJson, overwriteExisting = false)
+        for ((qId, rawVal) in extraValues) {
+            val cleanVal = rawVal?.trim()
+            if (!cleanVal.isNullOrBlank()) {
+                val k = qId.toString()
+                if (merged.optString(k, "").trim().isBlank()) {
+                    merged.put(k, cleanVal)
+                }
+            }
+        }
+        return if (merged.length() > 0) merged.toString() else existingJson
+    }
+
+    suspend fun upsertPersonnePreserving(p: PersonneEntity): PersonneEntity {
+        val cleanCode = p.codeUnique.trim().ifBlank { "PERS-${p.idPersonne}" }
+        val existing = surveyDao.getPersonneByCode(cleanCode)
+            ?: if (p.idPersonne > 0L) surveyDao.getPersonneById(p.idPersonne) else null
+
+        if (existing != null) {
+            val updated = existing.copy(
+                updatedAt = p.updatedAt.ifBlank { existing.updatedAt }
+            )
+            try {
+                surveyDao.updatePersonne(updated)
+            } catch (_: Exception) {}
+            return existing
+        }
+
+        val candidate = p.copy(codeUnique = cleanCode)
+        val insertedId = try {
+            surveyDao.insertPersonneIgnore(candidate)
+        } catch (_: Exception) {
+            -1L
+        }
+        if (insertedId > 0L) {
+            return surveyDao.getPersonneById(insertedId) ?: candidate.copy(idPersonne = insertedId)
+        }
+
+        val fallbackId = try {
+            surveyDao.insertPersonneIgnore(candidate.copy(idPersonne = 0L))
+        } catch (_: Exception) {
+            -1L
+        }
+        if (fallbackId > 0L) {
+            return surveyDao.getPersonneById(fallbackId) ?: candidate.copy(idPersonne = fallbackId)
+        }
+
+        return surveyDao.getPersonneByCode(cleanCode)
+            ?: (if (p.idPersonne > 0L) surveyDao.getPersonneById(p.idPersonne) else null)
+            ?: candidate
+    }
+
+    suspend fun upsertEnqueteFromRemotePreservingDetails(enq: EnqueteEntity) {
+        try {
+            // Protect local pending/error surveys from being overwritten
+            val existingById = if (enq.idEnquete > 0L) surveyDao.getEnqueteById(enq.idEnquete) else null
+            val existingByPair = surveyDao.getEnqueteByPersonneAndQuestionnaire(enq.idPersonne, enq.idQuestionnaire)
+            val existing = existingByPair ?: existingById
+
+            if (existing != null) {
+                if (existing.syncStatus == "EN_ATTENTE" || existing.syncStatus == "ERREUR") {
+                    return
+                }
+                val localReponsesMap = surveyDao.getReponsesForEnquete(existing.idEnquete)
+                    .associate { it.idQuestion to it.valeur }
+                val mergedJson = mergeResponsesJson(existing.responsesJson, enq.responsesJson, localReponsesMap)
+                surveyDao.updateEnquete(
+                    existing.copy(
+                        idEnqueteur = if (enq.idEnqueteur > 0L) enq.idEnqueteur else existing.idEnqueteur,
+                        dateEnquete = enq.dateEnquete.ifBlank { existing.dateEnquete },
+                        statut = enq.statut.ifBlank { existing.statut },
+                        syncStatus = "SYNCHRONISEE",
+                        responsesJson = mergedJson,
+                        updatedAt = enq.updatedAt.ifBlank { existing.updatedAt }
+                    )
+                )
+                return
+            }
+
+            // Ensure parent FKs exist before inserting a brand-new remote survey
+            val personneExists = surveyDao.getPersonneById(enq.idPersonne) != null
+            if (!personneExists) {
+                upsertPersonnePreserving(PersonneEntity(idPersonne = enq.idPersonne, codeUnique = "PERS-${enq.idPersonne}"))
+            }
+            if (enq.idEnqueteur > 0L && surveyDao.getUserById(enq.idEnqueteur) == null) {
+                surveyDao.insertUsers(
+                    listOf(
+                        UserEntity(
+                            idUser = enq.idEnqueteur,
+                            nom = "Enquêteur",
+                            prenom = "N°${enq.idEnqueteur}",
+                            email = "enqueteur${enq.idEnqueteur}@collecte.mg",
+                            role = "ENQUETEUR",
+                            statut = "ACTIF"
+                        )
+                    )
+                )
+            }
+            val existingQIds = surveyDao.getAllQuestionnairesList().map { it.idQuestionnaire }.toSet()
+            val safeQId = if (existingQIds.contains(enq.idQuestionnaire)) enq.idQuestionnaire else (existingQIds.firstOrNull() ?: return)
+            val candidate = enq.copy(idQuestionnaire = safeQId)
+            val rowId = surveyDao.insertEnqueteIgnore(candidate)
+            if (rowId == -1L) {
+                surveyDao.insertEnqueteIgnore(candidate.copy(idEnquete = 0L))
+            }
+        } catch (_: Exception) {}
+    }
+
+    suspend fun upsertReponseFromRemotePreservingDetails(rep: ReponseEntity) {
+        try {
+            val parent = surveyDao.getEnqueteById(rep.idEnquete) ?: return
+            if (parent.syncStatus == "EN_ATTENTE" || parent.syncStatus == "ERREUR") {
+                return
+            }
+            if (surveyDao.getQuestionById(rep.idQuestion) == null) {
+                // Question missing locally yet: preserve answer inside responses_json
+                val mergedJson = mergeResponsesJson(
+                    parent.responsesJson,
+                    extraValues = mapOf(rep.idQuestion to rep.valeur)
+                )
+                if (!mergedJson.isNullOrBlank()) {
+                    surveyDao.updateResponsesJson(parent.idEnquete, mergedJson)
+                }
+                return
+            }
+
+            val safeOptId = rep.idOption?.takeIf { surveyDao.getOptionById(it) != null }
+            val existingRep = surveyDao.getReponseForEnqueteAndQuestion(rep.idEnquete, rep.idQuestion)
+            if (existingRep == null) {
+                val safeRep = rep.copy(idOption = safeOptId)
+                val insertedId = surveyDao.insertReponseIgnore(safeRep)
+                if (insertedId == -1L) {
+                    surveyDao.insertReponseIgnore(safeRep.copy(idReponse = 0L))
+                }
+            } else {
+                // Keep existing local answer/media path if already filled
+                val shouldFillValue = existingRep.valeur.isNullOrBlank() && !rep.valeur.isNullOrBlank()
+                val shouldFillOpt = existingRep.idOption == null && safeOptId != null
+                if (shouldFillValue || shouldFillOpt) {
+                    surveyDao.updateReponse(
+                        existingRep.copy(
+                            valeur = if (shouldFillValue) rep.valeur else existingRep.valeur,
+                            idOption = if (shouldFillOpt) safeOptId else existingRep.idOption
+                        )
+                    )
+                }
+            }
+
+            val mergedJson = mergeResponsesJson(
+                parent.responsesJson,
+                extraValues = mapOf(rep.idQuestion to (existingRep?.valeur?.takeIf { it.isNotBlank() } ?: rep.valeur))
+            )
+            if (!mergedJson.isNullOrBlank()) {
+                surveyDao.updateResponsesJson(parent.idEnquete, mergedJson)
+            }
+        } catch (_: Exception) {}
+    }
+
     suspend fun savePulledEnquetes(
         personnes: List<PersonneEntity>,
         enquetes: List<EnqueteEntity>,
         reponses: List<ReponseEntity>
     ) {
         try {
-            // 1. Ensure all personnes exist in personnes table
-            if (personnes.isNotEmpty()) {
-                surveyDao.insertPersonnes(personnes)
+            // 1. Upsert personnes non-destructively and map remote idPersonne -> local idPersonne
+            val personneIdRemap = mutableMapOf<Long, Long>()
+            for (p in personnes) {
+                val savedP = upsertPersonnePreserving(p)
+                if (p.idPersonne > 0L && savedP.idPersonne > 0L) {
+                    personneIdRemap[p.idPersonne] = savedP.idPersonne
+                }
             }
 
             // 2. Ensure all enqueteurs exist in users table to satisfy foreign keys
             val existingUsers = surveyDao.getAllUsers().map { it.idUser }.toSet()
-            val missingUserIds = enquetes.map { it.idEnqueteur }.filter { !existingUsers.contains(it) }.distinct()
+            val missingUserIds = enquetes.map { it.idEnqueteur }.filter { it > 0L && !existingUsers.contains(it) }.distinct()
             if (missingUserIds.isNotEmpty()) {
                 val stubUsers = missingUserIds.map { uid ->
                     UserEntity(
@@ -1161,68 +1291,183 @@ class SurveyRepository(private val surveyDao: SurveyDao, private val context: Co
                 surveyDao.insertUsers(stubUsers)
             }
 
-            // 3. Ensure questionnaires exist for foreign keys
+            // 3. Ensure questionnaires and referenced personnes exist for foreign keys
             val existingQIds = surveyDao.getAllQuestionnairesList().map { it.idQuestionnaire }.toSet()
             val fallbackQId = existingQIds.firstOrNull() ?: 1L
 
-            // Ensure personnes exist for foreign keys
-            val existingPersonneIds = surveyDao.getAllPersonnes().map { it.idPersonne }.toSet()
-            val missingPersonneIds = enquetes.map { it.idPersonne }.filter { !existingPersonneIds.contains(it) }.distinct()
-            if (missingPersonneIds.isNotEmpty()) {
-                val stubPersonnes = missingPersonneIds.map { pid ->
-                    PersonneEntity(idPersonne = pid, codeUnique = "PERS-$pid")
+            for (enq in enquetes) {
+                val pid = enq.idPersonne
+                if (pid > 0L && !personneIdRemap.containsKey(pid)) {
+                    val existingP = surveyDao.getPersonneById(pid) ?: surveyDao.getPersonneByCode("PERS-$pid")
+                    val resolvedP = existingP ?: upsertPersonnePreserving(
+                        PersonneEntity(idPersonne = pid, codeUnique = "PERS-$pid")
+                    )
+                    if (resolvedP.idPersonne > 0L) {
+                        personneIdRemap[pid] = resolvedP.idPersonne
+                    }
                 }
-                surveyDao.insertPersonnes(stubPersonnes)
             }
-            val allPersonneIds = surveyDao.getAllPersonnes().map { it.idPersonne }.toSet()
 
-            // Protect local pending (EN_ATTENTE or ERREUR) surveys from being overwritten
-            val pendingOrErrorSurveys = surveyDao.getPendingOrErrorSurveysList()
-            val pendingEnqIds = pendingOrErrorSurveys.map { it.idEnquete }.toSet()
-            val pendingPersonneIds = pendingOrErrorSurveys.map { it.idPersonne }.toSet()
+            // Group pulled responses by remote idEnquete so they also enrich responses_json
+            val pulledReponsesByEnquete = reponses.groupBy { it.idEnquete }
 
-            val enquetesToInsert = enquetes.filter { enq ->
-                allPersonneIds.contains(enq.idPersonne) &&
-                !pendingEnqIds.contains(enq.idEnquete) &&
-                !pendingPersonneIds.contains(enq.idPersonne)
-            }.map { enq ->
+            // Protect local pending/error surveys from being overwritten
+            val existingAllEnquetes = surveyDao.getAllEnquetesList()
+            val existingById = existingAllEnquetes.associateBy { it.idEnquete }.toMutableMap()
+            val existingByPair = existingAllEnquetes.associateBy { it.idPersonne to it.idQuestionnaire }.toMutableMap()
+
+            val enqueteIdRemap = mutableMapOf<Long, Long>()
+            val affectedLocalEnqueteIds = mutableSetOf<Long>()
+
+            // 4. Upsert enquetes using @Update / INSERT IGNORE (NEVER OnConflictStrategy.REPLACE,
+            //    which would trigger ON DELETE CASCADE and wipe local reponses!)
+            for (enq in enquetes) {
+                val mappedPersonneId = personneIdRemap[enq.idPersonne] ?: enq.idPersonne
                 val safeQId = if (existingQIds.contains(enq.idQuestionnaire)) enq.idQuestionnaire else fallbackQId
-                enq.copy(idQuestionnaire = safeQId)
+                val existingLocal = existingByPair[mappedPersonneId to safeQId] ?: existingById[enq.idEnquete]
+
+                val remoteRespMap = pulledReponsesByEnquete[enq.idEnquete]
+                    ?.associate { it.idQuestion to it.valeur }
+                    ?: emptyMap()
+
+                if (existingLocal != null) {
+                    if (enq.idEnquete > 0L) {
+                        enqueteIdRemap[enq.idEnquete] = existingLocal.idEnquete
+                    }
+                    if (existingLocal.syncStatus == "EN_ATTENTE" || existingLocal.syncStatus == "ERREUR") {
+                        continue
+                    }
+                    val localRespMap = surveyDao.getReponsesForEnquete(existingLocal.idEnquete)
+                        .associate { it.idQuestion to it.valeur }
+                    val mergedJson = mergeResponsesJson(
+                        existingJson = existingLocal.responsesJson,
+                        incomingJson = enq.responsesJson,
+                        extraValues = localRespMap + remoteRespMap
+                    )
+                    val updated = existingLocal.copy(
+                        idEnqueteur = if (enq.idEnqueteur > 0L) enq.idEnqueteur else existingLocal.idEnqueteur,
+                        dateEnquete = enq.dateEnquete.ifBlank { existingLocal.dateEnquete },
+                        statut = enq.statut.ifBlank { existingLocal.statut },
+                        syncStatus = "SYNCHRONISEE",
+                        responsesJson = mergedJson,
+                        updatedAt = enq.updatedAt.ifBlank { existingLocal.updatedAt }
+                    )
+                    try {
+                        surveyDao.updateEnquete(updated)
+                        existingById[updated.idEnquete] = updated
+                        existingByPair[updated.idPersonne to updated.idQuestionnaire] = updated
+                        affectedLocalEnqueteIds.add(updated.idEnquete)
+                    } catch (_: Exception) {}
+                } else {
+                    val mergedJson = mergeResponsesJson(
+                        existingJson = null,
+                        incomingJson = enq.responsesJson,
+                        extraValues = remoteRespMap
+                    )
+                    val candidate = enq.copy(
+                        idPersonne = mappedPersonneId,
+                        idQuestionnaire = safeQId,
+                        responsesJson = mergedJson
+                    )
+                    var localId = try {
+                        surveyDao.insertEnqueteIgnore(candidate)
+                    } catch (_: Exception) {
+                        -1L
+                    }
+                    if (localId <= 0L) {
+                        localId = try {
+                            surveyDao.insertEnqueteIgnore(candidate.copy(idEnquete = 0L))
+                        } catch (_: Exception) {
+                            -1L
+                        }
+                    }
+                    val savedEnq = if (localId > 0L) {
+                        surveyDao.getEnqueteById(localId) ?: candidate.copy(idEnquete = localId)
+                    } else {
+                        surveyDao.getEnqueteByPersonneAndQuestionnaire(mappedPersonneId, safeQId)
+                    }
+                    if (savedEnq != null) {
+                        if (enq.idEnquete > 0L) {
+                            enqueteIdRemap[enq.idEnquete] = savedEnq.idEnquete
+                        }
+                        existingById[savedEnq.idEnquete] = savedEnq
+                        existingByPair[savedEnq.idPersonne to savedEnq.idQuestionnaire] = savedEnq
+                        affectedLocalEnqueteIds.add(savedEnq.idEnquete)
+                    }
+                }
             }
 
-            // Insert / update enquetes in SQLite (preserving pending/error local surveys)
-            if (enquetesToInsert.isNotEmpty()) {
-                surveyDao.insertEnquetes(enquetesToInsert)
-            }
-
-            // 4. Insert responses safely for pulled enquetes
+            // 5. Merge pulled responses into local reponses without deleting or overwriting local answers
             if (reponses.isNotEmpty()) {
                 val refreshedEnquetes = surveyDao.getAllEnquetesList().associateBy { it.idEnquete }
                 val existingQuesIds = surveyDao.getAllQuestionsList().map { it.idQuestion }.toSet()
                 val existingOptIds = surveyDao.getAllOptionsList().map { it.idOption }.toSet()
 
-                val validReponses = reponses.filter { rep ->
-                    refreshedEnquetes.containsKey(rep.idEnquete) &&
-                    !pendingEnqIds.contains(rep.idEnquete) &&
-                    existingQuesIds.contains(rep.idQuestion)
-                }.map { rep ->
-                    if (rep.idOption != null && !existingOptIds.contains(rep.idOption)) {
-                        rep.copy(idOption = null)
-                    } else {
-                        rep
+                for (rep in reponses) {
+                    val localEnqId = enqueteIdRemap[rep.idEnquete] ?: rep.idEnquete
+                    val parentEnq = refreshedEnquetes[localEnqId] ?: continue
+                    if (parentEnq.syncStatus == "EN_ATTENTE" || parentEnq.syncStatus == "ERREUR") {
+                        continue
                     }
-                }
+                    if (!existingQuesIds.contains(rep.idQuestion)) {
+                        continue
+                    }
 
-                if (validReponses.isNotEmpty()) {
-                    surveyDao.insertReponses(validReponses)
+                    val safeOptId = if (rep.idOption != null && existingOptIds.contains(rep.idOption)) {
+                        rep.idOption
+                    } else {
+                        null
+                    }
+                    val existingRep = surveyDao.getReponseForEnqueteAndQuestion(localEnqId, rep.idQuestion)
+                    if (existingRep == null) {
+                        val safeRep = rep.copy(idEnquete = localEnqId, idOption = safeOptId)
+                        val rowId = try {
+                            surveyDao.insertReponseIgnore(safeRep)
+                        } catch (_: Exception) {
+                            -1L
+                        }
+                        if (rowId == -1L) {
+                            try {
+                                surveyDao.insertReponseIgnore(safeRep.copy(idReponse = 0L))
+                            } catch (_: Exception) {}
+                        }
+                    } else {
+                        val shouldFillValue = existingRep.valeur.isNullOrBlank() && !rep.valeur.isNullOrBlank()
+                        val shouldFillOpt = existingRep.idOption == null && safeOptId != null
+                        if (shouldFillValue || shouldFillOpt) {
+                            try {
+                                surveyDao.updateReponse(
+                                    existingRep.copy(
+                                        valeur = if (shouldFillValue) rep.valeur else existingRep.valeur,
+                                        idOption = if (shouldFillOpt) safeOptId else existingRep.idOption
+                                    )
+                                )
+                            } catch (_: Exception) {}
+                        }
+                    }
+                    affectedLocalEnqueteIds.add(localEnqId)
                 }
             }
-        } catch (e: Exception) {
-            // Fallback: insert individually if batch encounters an issue
-            for (enq in enquetes) {
+
+            // 6. Keep responses_json in sync with local reponses for every affected survey
+            for (localEnqId in affectedLocalEnqueteIds) {
                 try {
-                    surveyDao.insertEnquetes(listOf(enq))
+                    val enqRow = surveyDao.getEnqueteById(localEnqId) ?: continue
+                    val localMap = surveyDao.getReponsesForEnquete(localEnqId)
+                        .associate { it.idQuestion to it.valeur }
+                    val mergedJson = mergeResponsesJson(enqRow.responsesJson, extraValues = localMap)
+                    if (!mergedJson.isNullOrBlank() && mergedJson != enqRow.responsesJson) {
+                        surveyDao.updateResponsesJson(localEnqId, mergedJson)
+                    }
                 } catch (_: Exception) {}
+            }
+        } catch (_: Exception) {
+            // Best-effort non-destructive individual fallback
+            for (enq in enquetes) {
+                upsertEnqueteFromRemotePreservingDetails(enq)
+            }
+            for (rep in reponses) {
+                upsertReponseFromRemotePreservingDetails(rep)
             }
         }
     }
@@ -1233,16 +1478,22 @@ class SurveyRepository(private val surveyDao: SurveyDao, private val context: Co
         } catch (_: Exception) {}
     }
 
-    suspend fun insertQuestionnaire(q: QuestionnaireEntity) = surveyDao.insertQuestionnaire(q)
-    suspend fun insertQuestionnaires(list: List<QuestionnaireEntity>) = surveyDao.insertQuestionnaires(list)
-    suspend fun insertQuestion(q: QuestionEntity) = surveyDao.insertQuestion(q)
-    suspend fun insertQuestions(questions: List<QuestionEntity>) = surveyDao.insertQuestions(questions)
-    suspend fun insertOption(o: OptionEntity) = surveyDao.insertOption(o)
-    suspend fun insertOptions(options: List<OptionEntity>) = surveyDao.insertOptions(options)
+    suspend fun insertQuestionnaire(q: QuestionnaireEntity) = safeUpsertQuestionnaire(q)
+    suspend fun insertQuestionnaires(list: List<QuestionnaireEntity>) {
+        list.forEach { safeUpsertQuestionnaire(it) }
+    }
+    suspend fun insertQuestion(q: QuestionEntity) = safeUpsertQuestion(q)
+    suspend fun insertQuestions(questions: List<QuestionEntity>) {
+        questions.forEach { safeUpsertQuestion(it) }
+    }
+    suspend fun insertOption(o: OptionEntity) = safeUpsertOption(o)
+    suspend fun insertOptions(options: List<OptionEntity>) {
+        options.forEach { safeUpsertOption(it) }
+    }
     suspend fun getQuestionnaireById(id: Long) = surveyDao.getQuestionnaireById(id)
-    suspend fun insertEnquete(e: EnqueteEntity) = surveyDao.insertEnquete(e)
-    suspend fun insertReponse(r: ReponseEntity) = surveyDao.insertReponse(r)
-    suspend fun insertPersonne(p: PersonneEntity) = surveyDao.insertPersonne(p)
+    suspend fun insertEnquete(e: EnqueteEntity) = upsertEnqueteFromRemotePreservingDetails(e)
+    suspend fun insertReponse(r: ReponseEntity) = upsertReponseFromRemotePreservingDetails(r)
+    suspend fun insertPersonne(p: PersonneEntity) = upsertPersonnePreserving(p).idPersonne
     suspend fun deleteQuestionById(id: Long) = surveyDao.deleteQuestionById(id)
     suspend fun deleteOptionById(id: Long) = surveyDao.deleteOptionById(id)
     suspend fun deleteReponseById(id: Long) = surveyDao.deleteReponseById(id)
@@ -1329,7 +1580,13 @@ class SurveyRepository(private val surveyDao: SurveyDao, private val context: Co
                     }
                     surveyDao.updateUserPhoto(u.idUser, realP, realP)
                 }
-                if (u.region.isBlank() || u.matricule.isNullOrBlank()) {
+                val isBuiltInDemoUser = u.email.lowercase() in setOf(
+                    "juvanceraharinirina@gmail.com",
+                    "jean.rakoto@wecollect.mg",
+                    "paulrabe@gmail.com",
+                    "marie@gmail.com"
+                )
+                if (isBuiltInDemoUser && (u.region.isBlank() || u.matricule.isNullOrBlank())) {
                     val assignedRegion = if (u.region.isNotBlank()) u.region else when (u.idUser) {
                         3L -> "Vakinankaratra"
                         4L -> "Atsinanana"

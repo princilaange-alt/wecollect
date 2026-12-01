@@ -477,8 +477,8 @@ class SupabaseRealtimeManager(
                 val motDePasse = if (obj.isNull("mot_de_passe")) null else obj.optString("mot_de_passe")
                 val photo = if (obj.isNull("photo")) null else obj.optString("photo")
                 val photoUrl = if (obj.isNull("photo_url")) null else obj.optString("photo_url")
-                val region = if (obj.isNull("region") || obj.optString("region").isBlank()) "Analamanga" else obj.optString("region")
-                val matricule = if (obj.isNull("matricule") || obj.optString("matricule").isBlank()) null else obj.optString("matricule")
+                val region = SyncService.extractUserRegion(obj)
+                val matricule = SyncService.extractUserMatricule(obj)
                 val rawStatut = SyncService.extractUserStatut(obj)
                 val effectiveStatut = if (SyncService.isInactiveStatut(rawStatut)) "INACTIF" else "ACTIF"
 
@@ -646,16 +646,8 @@ class SupabaseRealtimeManager(
     private suspend fun handleEnqueteChange(action: String, record: JSONObject?, oldRecord: JSONObject?) {
         when (action) {
             "DELETE" -> {
-                val id = oldRecord?.optLong("id_enquete") ?: record?.optLong("id_enquete") ?: 0L
-                if (id > 0L) {
-                    val existing = repository.getEnqueteById(id)
-                    if (existing != null && (existing.syncStatus == "EN_ATTENTE" || existing.syncStatus == "ERREUR")) {
-                        // AROVANA: Tsy fafana velively ny fiches mbola miandry na misy erreur eo an-toerana
-                        return
-                    }
-                    repository.deleteEnquete(id)
-                    _eventNotification.value = "Fiche #$id supprimée de Supabase"
-                }
+                // Local permanence : tsy fafana velively eo an-toerana ny fiche sy ny details efa voatahiry
+                // na dia voafafa tany amin'ny Supabase aza.
             }
             "INSERT", "UPDATE" -> {
                 val obj = record ?: return
@@ -669,6 +661,7 @@ class SupabaseRealtimeManager(
                     return
                 }
 
+                val rawJson = if (obj.isNull("responses_json")) null else obj.optString("responses_json", "").takeIf { it.isNotBlank() }
                 val enq = EnqueteEntity(
                     idEnquete = id,
                     idPersonne = obj.optLong("id_personne", id),
@@ -677,10 +670,11 @@ class SupabaseRealtimeManager(
                     dateEnquete = obj.optString("date_enquete", ""),
                     statut = obj.optString("statut", "TERMINEE"),
                     syncStatus = "SYNCHRONISEE",
+                    responsesJson = rawJson,
                     createdAt = obj.optString("created_at", ""),
                     updatedAt = obj.optString("updated_at", "")
                 )
-                repository.insertEnquete(enq)
+                repository.upsertEnqueteFromRemotePreservingDetails(enq)
                 _eventNotification.value = "Enquête #$id mise à jour en temps réel"
             }
         }
@@ -689,10 +683,7 @@ class SupabaseRealtimeManager(
     private suspend fun handleReponseChange(action: String, record: JSONObject?, oldRecord: JSONObject?) {
         when (action) {
             "DELETE" -> {
-                val id = oldRecord?.optLong("id_reponse") ?: record?.optLong("id_reponse") ?: 0L
-                if (id > 0L) {
-                    repository.deleteReponseById(id)
-                }
+                // Tsy fafana eo an-toerana ny valinteny voatahiry (manakana ny fahaverezana rehefa manavao valinteny ny SyncService)
             }
             "INSERT", "UPDATE" -> {
                 val obj = record ?: return
@@ -706,7 +697,7 @@ class SupabaseRealtimeManager(
                     idOption = if (obj.isNull("id_option")) null else obj.optLong("id_option"),
                     valeur = if (obj.isNull("valeur")) "" else obj.getString("valeur")
                 )
-                repository.insertReponse(rep)
+                repository.upsertReponseFromRemotePreservingDetails(rep)
             }
         }
     }
@@ -714,10 +705,7 @@ class SupabaseRealtimeManager(
     private suspend fun handlePersonneChange(action: String, record: JSONObject?, oldRecord: JSONObject?) {
         when (action) {
             "DELETE" -> {
-                val code = oldRecord?.optString("code_unique") ?: record?.optString("code_unique") ?: ""
-                if (code.isNotBlank()) {
-                    repository.deletePersonneByCode(code)
-                }
+                // Local permanence : tsy fafana eo an-toerana ny personne sao manakana na manimba fiche voatahiry
             }
             "INSERT", "UPDATE" -> {
                 val obj = record ?: return
@@ -730,7 +718,7 @@ class SupabaseRealtimeManager(
                         createdAt = obj.optString("created_at", ""),
                         updatedAt = obj.optString("updated_at", "")
                     )
-                    repository.insertPersonne(p)
+                    repository.upsertPersonnePreserving(p)
                 }
             }
         }

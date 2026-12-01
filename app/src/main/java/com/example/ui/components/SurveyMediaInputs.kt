@@ -329,7 +329,7 @@ fun SurveyImageInput(
                         Spacer(modifier = Modifier.width(6.dp))
                         Column {
                             Text(
-                                text = "Sary voaray (Mémoire)",
+                                text = "Image importée (Mémoire)",
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = StatusSuccess
@@ -397,7 +397,7 @@ fun SurveyImageInput(
                     }
                     AsyncImage(
                         model = enlargedModel,
-                        contentDescription = "Sary lehibe",
+                        contentDescription = "Aperçu agrandi",
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(340.dp)

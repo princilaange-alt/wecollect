@@ -970,7 +970,7 @@ fun SurveyFormScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Tehirizo ho Brouillon",
+                            text = "Enregistrer en brouillon",
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 14.sp
                         )
@@ -1054,7 +1054,7 @@ fun SurveyFormScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Tsy misy questionnaire azo ampiasaina",
+                            text = "Aucun questionnaire disponible",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1113,7 +1113,7 @@ fun SurveyFormScreen(
                                     if (isSelected) {
                                         Icon(
                                             imageVector = Icons.Default.CheckCircle,
-                                            contentDescription = "Voasafidy",
+                                            contentDescription = "Sélectionné",
                                             tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(24.dp)
                                         )

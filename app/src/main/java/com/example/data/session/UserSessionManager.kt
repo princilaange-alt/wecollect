@@ -50,7 +50,7 @@ class UserSessionManager(context: Context) {
         val telephone = prefs.getString(KEY_TELEPHONE, null)
         val role = prefs.getString(KEY_ROLE, "ENQUETEUR") ?: "ENQUETEUR"
         val statut = prefs.getString(KEY_STATUT, "ACTIF") ?: "ACTIF"
-        val region = prefs.getString(KEY_REGION, "Analamanga") ?: "Analamanga"
+        val region = prefs.getString(KEY_REGION, "") ?: ""
         val matricule = prefs.getString(KEY_MATRICULE, null)?.takeIf { it.isNotBlank() }
         if (com.example.data.sync.SyncService.isInactiveStatut(statut)) {
             clearSession()
@@ -189,7 +189,7 @@ class UserSessionManager(context: Context) {
                 val pass = if (obj.isNull("mot_de_passe") || obj.optString("mot_de_passe").isBlank()) null else obj.optString("mot_de_passe")
                 val role = obj.optString("role", "ENQUETEUR")
                 val statut = obj.optString("statut", "ACTIF")
-                val region = if (obj.isNull("region") || obj.optString("region").isBlank()) "Analamanga" else obj.optString("region")
+                val region = if (obj.isNull("region")) "" else obj.optString("region", "").trim().takeIf { !it.equals("null", ignoreCase = true) } ?: ""
                 val matricule = if (obj.isNull("matricule") || obj.optString("matricule").isBlank()) null else obj.optString("matricule")
                 val created = obj.optString("created_at", "")
                 val updated = obj.optString("updated_at", "")

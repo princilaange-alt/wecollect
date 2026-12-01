@@ -87,6 +87,12 @@ interface SurveyDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPersonne(personne: PersonneEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertPersonneIgnore(personne: PersonneEntity): Long
+
+    @Update
+    suspend fun updatePersonne(personne: PersonneEntity)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPersonnes(personnes: List<PersonneEntity>)
 
@@ -249,11 +255,23 @@ interface SurveyDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertQuestionnaire(questionnaire: QuestionnaireEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertQuestionnaireIgnore(questionnaire: QuestionnaireEntity): Long
+
+    @Update
+    suspend fun updateQuestionnaire(questionnaire: QuestionnaireEntity)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertQuestionnaires(questionnaires: List<QuestionnaireEntity>)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertQuestion(question: QuestionEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertQuestionIgnore(question: QuestionEntity): Long
+
+    @Update
+    suspend fun updateQuestion(question: QuestionEntity)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertQuestions(questions: List<QuestionEntity>)
@@ -269,6 +287,12 @@ interface SurveyDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertOption(option: OptionEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertOptionIgnore(option: OptionEntity): Long
+
+    @Update
+    suspend fun updateOption(option: OptionEntity)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertOptions(options: List<OptionEntity>)
@@ -472,11 +496,17 @@ interface SurveyDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertEnquete(enquete: EnqueteEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertEnqueteIgnore(enquete: EnqueteEntity): Long
+
     @Update
     suspend fun updateEnquete(enquete: EnqueteEntity)
 
     @Query("UPDATE enquetes SET sync_status = :syncStatus, updated_at = :updatedAt WHERE id_enquete = :id")
     suspend fun updateSyncStatus(id: Long, syncStatus: String, updatedAt: String)
+
+    @Query("UPDATE enquetes SET responses_json = :responsesJson WHERE id_enquete = :id")
+    suspend fun updateResponsesJson(id: Long, responsesJson: String)
 
     @Query("UPDATE enquetes SET id_personne = :newPersonneId WHERE id_enquete = :id")
     suspend fun updateEnquetePersonneId(id: Long, newPersonneId: Long)
@@ -515,8 +545,17 @@ interface SurveyDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertReponse(reponse: ReponseEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertReponseIgnore(reponse: ReponseEntity): Long
+
+    @Update
+    suspend fun updateReponse(reponse: ReponseEntity)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertReponses(reponses: List<ReponseEntity>)
+
+    @Query("SELECT * FROM reponses WHERE id_enquete = :enqueteId AND id_question = :questionId LIMIT 1")
+    suspend fun getReponseForEnqueteAndQuestion(enqueteId: Long, questionId: Long): ReponseEntity?
 
     @Query("SELECT * FROM reponses WHERE id_enquete = :enqueteId")
     suspend fun getReponsesForEnquete(enqueteId: Long): List<ReponseEntity>

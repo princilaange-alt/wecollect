@@ -236,60 +236,27 @@ fun FacebookSurveyListSkeleton(
 }
 
 /**
- * Facebook Post / Survey Card Item Skeleton
+ * Compact Borderless Survey Row Skeleton
  */
 @Composable
 fun FacebookSurveyCardSkeleton(
     modifier: Modifier = Modifier
 ) {
-    Card(
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        modifier = modifier.fillMaxWidth()
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            // Header: Avatar + Title & Subtitle + Action menu
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                // Circle Avatar skeleton (Facebook style)
-                Box(modifier = Modifier.size(44.dp).shimmerEffect(CircleShape))
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    ShimmerBox(width = 180.dp, height = 16.dp, shape = RoundedCornerShape(4.dp))
-                    ShimmerBox(width = 110.dp, height = 12.dp, shape = RoundedCornerShape(4.dp))
-                }
-
-                // Badge status pill skeleton
-                ShimmerBox(width = 75.dp, height = 24.dp, shape = RoundedCornerShape(12.dp))
-            }
-
-            // Body: 2 text lines
-            ShimmerBox(height = 14.dp, shape = RoundedCornerShape(4.dp))
-            ShimmerBox(width = 230.dp, height = 14.dp, shape = RoundedCornerShape(4.dp))
-
-            // Footer: Chips & action buttons
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
-            ) {
-                ShimmerBox(width = 130.dp, height = 24.dp, shape = RoundedCornerShape(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(modifier = Modifier.size(32.dp).shimmerEffect(CircleShape))
-                    Box(modifier = Modifier.size(32.dp).shimmerEffect(CircleShape))
-                }
-            }
+            ShimmerBox(width = 160.dp, height = 15.dp, shape = RoundedCornerShape(4.dp))
+            ShimmerBox(width = 68.dp, height = 12.dp, shape = RoundedCornerShape(4.dp))
         }
+        ShimmerBox(width = 115.dp, height = 12.dp, shape = RoundedCornerShape(4.dp))
     }
 }
 

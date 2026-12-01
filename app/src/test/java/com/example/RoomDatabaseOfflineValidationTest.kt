@@ -365,15 +365,13 @@ class RoomDatabaseOfflineValidationTest {
         assertTrue("Doit détecter doublon sur ID unique/personne pour le même questionnaire", dupPersonCheck.hasDuplicate)
         assertEquals(LocalDuplicateCheckResult.DuplicateType.PERSON_QUESTIONNAIRE_DUPLICATE, dupPersonCheck.duplicateType)
 
-        // Try to save another person (PERS-002) with the SAME phone number (0341234567)
+        // Try to save another person (PERS-002) with the SAME phone number (0341234567) — must be allowed now
         val dupPhoneCheck = repository.checkForDuplicatesInRoom(
             codeUnique = "PERS-002",
             questionnaireId = 25L,
             responses = mapOf(251L to "+261 34 12 345 67")
         )
-        assertTrue("Doit détecter doublon sur le numéro de téléphone critique", dupPhoneCheck.hasDuplicate)
-        assertEquals(LocalDuplicateCheckResult.DuplicateType.PHONE_OR_IDENTIFIER_DUPLICATE, dupPhoneCheck.duplicateType)
-        assertEquals("PERS-001", dupPhoneCheck.conflictingCode)
+        assertFalse("Ne doit plus bloquer sur le numéro de téléphone ou valeur partagée", dupPhoneCheck.hasDuplicate)
     }
 
     @Test

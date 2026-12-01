@@ -10,6 +10,7 @@ import com.example.data.model.AnnonceFichierEntity
 import com.example.data.model.DetailedAnnonce
 import com.example.data.model.EnqueteDetail
 import com.example.data.model.EnqueteEntity
+import com.example.data.model.NotificationEntity
 import com.example.data.model.PersonneEntity
 import com.example.data.model.QuestionWithOptions
 import com.example.data.model.QuestionnaireAvailability
@@ -24,6 +25,8 @@ import com.example.data.sync.SupabaseRealtimeManager
 import com.example.data.sync.SyncLog
 import com.example.data.sync.SyncService
 import com.example.data.util.NetworkMonitor
+import com.example.util.AndroidNotificationHelper
+import com.example.util.NotificationStateStore
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
@@ -78,9 +81,32 @@ class SurveyViewModel(application: Application) : AndroidViewModel(application) 
     val allPersonnes: StateFlow<List<PersonneEntity>> = repository.allPersonnes
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    // Current Tab: 0 = Formulaire, 1 = Fiches Terrain, 2 = Synchronisation, 3 = Profil
+    // Current Tab: 0 = Annonces, 1 = Enquêtes, 2 = Formulaire, 3 = Synchronisation, 4 = Profil
     private val _currentTab = MutableStateFlow(0)
     val currentTab: StateFlow<Int> = _currentTab.asStateFlow()
+
+    private val _pendingOpenedAnnonceId = MutableStateFlow<String?>(null)
+    val pendingOpenedAnnonceId: StateFlow<String?> = _pendingOpenedAnnonceId.asStateFlow()
+
+    fun clearPendingOpenedAnnonceId() {
+        _pendingOpenedAnnonceId.value = null
+    }
+
+    fun handleNotificationTap(
+        targetTab: Int,
+        questionnaireId: Long = -1L,
+        annonceId: String? = null
+    ) {
+        if (targetTab in 0..4) {
+            _currentTab.value = targetTab
+        }
+        if (questionnaireId > 0L) {
+            selectQuestionnaire(questionnaireId)
+        }
+        if (!annonceId.isNullOrBlank()) {
+            _pendingOpenedAnnonceId.value = annonceId
+        }
+    }
 
     // Network monitoring
     private val networkMonitor = NetworkMonitor(application)
@@ -602,7 +628,7 @@ class SurveyViewModel(application: Application) : AndroidViewModel(application) 
                         photo = match.photo ?: acc.photo,
                         photoUrl = match.photoUrl ?: acc.photoUrl,
                         role = match.role,
-                        region = match.region.ifBlank { acc.region },
+                        region = match.region,
                         matricule = match.matricule ?: acc.matricule
                     )
                 }
@@ -866,6 +892,11 @@ class SurveyViewModel(application: Application) : AndroidViewModel(application) 
 
     fun refreshLoggedInUser() {
         viewModelScope.launch {
+            if (isConnectedAndOnline.value && !_isForceOffline.value) {
+                try {
+                    syncService.pullUsersFromSupabase()
+                } catch (_: Exception) {}
+            }
             refreshLoggedInUserInternal()
             checkCurrentAccountActiveStatus()
         }
@@ -963,13 +994,6 @@ class SurveyViewModel(application: Application) : AndroidViewModel(application) 
                     _liveUpdateNotification.value = notif
                     _lastRealtimeSyncTime.value = System.currentTimeMillis()
                     _hasSyncError.value = false
-                    if (notif.contains("annonce", ignoreCase = true) || notif.contains("reçue", ignoreCase = true)) {
-                        com.example.util.AndroidNotificationHelper.showAnnouncementNotification(
-                            getApplication(),
-                            "Nouvelle Annonce • Enquête Terrain",
-                            notif
-                        )
-                    }
                 }
             }
         }
@@ -1001,15 +1025,77 @@ class SurveyViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
 
+        // 0.06. Fanaraha-maso ny annonces vaovao avy ao amin'ny SQLite/Supabase ary fampandrenesana Android
+        viewModelScope.launch {
+            allAnnonces.collect { annoncesList ->
+                val appContext = getApplication<Application>()
+                if (!NotificationStateStore.isBaselineSeeded(appContext)) return@collect
+
+                val user = _loggedInUser.value ?: sessionManager.getSession()
+                val dests = allAnnonceDestinataires.value
+                val newItems = annoncesList.filter { annonce ->
+                    !NotificationStateStore.hasNotifiedAnnonce(appContext, annonce.idAnnonce) &&
+                        NotificationStateStore.isAnnonceEligibleForNotification(
+                            annonce = annonce,
+                            currentUser = user,
+                            destinataires = dests
+                        )
+                }
+                if (newItems.isNotEmpty()) {
+                    val nowStr = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
+                    val titles = mutableListOf<String>()
+                    for (annonce in newItems) {
+                        NotificationStateStore.markAnnonceNotified(appContext, annonce.idAnnonce)
+                        val title = annonce.titre.ifBlank { "Nouvelle annonce" }
+                        val body = annonce.contenu?.takeIf { it.isNotBlank() }
+                            ?: "Une nouvelle directive officielle a été publiée."
+                        AndroidNotificationHelper.showAnnouncementNotification(
+                            context = appContext,
+                            title = title,
+                            message = body,
+                            notificationId = 10000 + (annonce.idAnnonce.hashCode() and 0x7FFFFFFF) % 9000,
+                            annonceId = annonce.idAnnonce,
+                            priority = annonce.priorite,
+                            authorName = annonce.authorName
+                        )
+                        titles.add(title)
+                        if (user != null) {
+                            try {
+                                repository.addNotification(
+                                    NotificationEntity(
+                                        idUser = user.idUser,
+                                        type = "NOUVELLE_ANNONCE",
+                                        titre = title,
+                                        message = body,
+                                        lu = false,
+                                        createdAt = nowStr
+                                    )
+                                )
+                            } catch (_: Exception) {}
+                        }
+                    }
+                    if (titles.size > 1) {
+                        AndroidNotificationHelper.showAnnouncementSummaryNotification(appContext, titles)
+                    }
+                    _liveUpdateNotification.value = if (titles.size == 1) {
+                        "Nouvelle annonce reçue : « ${titles.first()} »"
+                    } else {
+                        "${titles.size} nouvelles annonces reçues"
+                    }
+                }
+            }
+        }
+
         // 0.4. Fanaraha-maso sy fitantanana ny lisitry ny questionnaires mavitrika (PUBLIÉ <-> BROUILLON) :
         // - Rehefa miova ho BROUILLON any amin'ny admin dia miala automatique (sivana sy fampahafantarana eo no ho eo).
         // - Raha ilay questionnaire teo am-pelatanana no lasa brouillon dia mifindra hoazy amin'ny questionnaire manaraka.
-        // - Raha miova ho PUBLIÉ indray dia miverina automatique ary misafidy azy hoazy raha tsy nisy formulaire mavitrika.
+        // - Raha miova ho PUBLIÉ indray dia miverina automatique ary mandefa notification Android pro.
         viewModelScope.launch {
             var previousPublishedList: List<QuestionnaireEntity>? = null
             var lastDraftedQuestionnaireId: Long? = null
 
             allQuestionnaires.collect { currentList ->
+                val appContext = getApplication<Application>()
                 val prev = previousPublishedList
                 previousPublishedList = currentList
 
@@ -1020,6 +1106,7 @@ class SurveyViewModel(application: Application) : AndroidViewModel(application) 
                     // 1. Raha nisy questionnaire lasa BROUILLON tany amin'ny admin
                     val removedIds = prevIds - currentIds
                     if (removedIds.isNotEmpty()) {
+                        removedIds.forEach { NotificationStateStore.unmarkQuestionnaire(appContext, it) }
                         val currentSelected = _selectedQuestionnaireId.value
 
                         // Raha ilay questionnaire teo am-pelatanana mihitsy no novana ho brouillon
@@ -1052,6 +1139,55 @@ class SurveyViewModel(application: Application) : AndroidViewModel(application) 
                             val targetQ = currentList.find { addedIds.contains(it.idQuestionnaire) } ?: currentList.firstOrNull()
                             if (targetQ != null && _textResponses.value.isEmpty()) {
                                 _selectedQuestionnaireId.value = targetQ.idQuestionnaire
+                            }
+                        }
+
+                        if (NotificationStateStore.isBaselineSeeded(appContext)) {
+                            val newlyPublished = currentList.filter { q ->
+                                addedIds.contains(q.idQuestionnaire) &&
+                                    NotificationStateStore.isQuestionnairePublished(q) &&
+                                    !NotificationStateStore.hasNotifiedQuestionnaire(appContext, q.idQuestionnaire)
+                            }
+                            if (newlyPublished.isNotEmpty()) {
+                                val nowStr = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
+                                val user = _loggedInUser.value ?: sessionManager.getSession()
+                                val questTitles = mutableListOf<String>()
+                                for (q in newlyPublished) {
+                                    NotificationStateStore.markQuestionnaireNotified(appContext, q.idQuestionnaire)
+                                    val qCount = questionCountByQuestionnaire.value[q.idQuestionnaire]
+                                        ?: repository.countQuestionsByQuestionnaire(q.idQuestionnaire)
+                                    AndroidNotificationHelper.showQuestionnaireNotification(
+                                        context = appContext,
+                                        title = q.titre,
+                                        description = q.description,
+                                        questionnaireId = q.idQuestionnaire,
+                                        questionsCount = qCount
+                                    )
+                                    questTitles.add(q.titre)
+                                    if (user != null) {
+                                        try {
+                                            repository.addNotification(
+                                                NotificationEntity(
+                                                    idUser = user.idUser,
+                                                    type = "NOUVEAU_QUESTIONNAIRE",
+                                                    titre = "Nouveau questionnaire : ${q.titre}",
+                                                    message = q.description ?: "Un nouveau formulaire d'enquête est disponible.",
+                                                    idQuestionnaire = q.idQuestionnaire,
+                                                    lu = false,
+                                                    createdAt = nowStr
+                                                )
+                                            )
+                                        } catch (_: Exception) {}
+                                    }
+                                }
+                                if (questTitles.size > 1) {
+                                    AndroidNotificationHelper.showQuestionnaireSummaryNotification(appContext, questTitles)
+                                }
+                                _liveUpdateNotification.value = if (questTitles.size == 1) {
+                                    "Nouveau questionnaire publié : « ${questTitles.first()} »"
+                                } else {
+                                    "${questTitles.size} nouveaux questionnaires publiés"
+                                }
                             }
                         }
                     }
@@ -1114,6 +1250,9 @@ class SurveyViewModel(application: Application) : AndroidViewModel(application) 
                                                 current.nom != currentMatch.nom ||
                                                 current.prenom != currentMatch.prenom ||
                                                 current.role != currentMatch.role ||
+                                                current.telephone != currentMatch.telephone ||
+                                                current.region != currentMatch.region ||
+                                                current.matricule != currentMatch.matricule ||
                                                 current.photo != currentMatch.photo ||
                                                 current.photoUrl != currentMatch.photoUrl
                                         if (hasProfileChanged) {
@@ -1122,6 +1261,9 @@ class SurveyViewModel(application: Application) : AndroidViewModel(application) 
                                                 nom = currentMatch.nom,
                                                 prenom = currentMatch.prenom,
                                                 role = currentMatch.role,
+                                                telephone = currentMatch.telephone,
+                                                region = currentMatch.region,
+                                                matricule = currentMatch.matricule,
                                                 photo = currentMatch.photo,
                                                 photoUrl = currentMatch.photoUrl
                                             )
@@ -1219,10 +1361,17 @@ class SurveyViewModel(application: Application) : AndroidViewModel(application) 
                         forceLogoutDueToDeactivation("Ce compte a été désactivé.")
                     } else {
                         val activeMatch = matching.find { !SyncService.isInactiveStatut(it.statut) }
+                        val curUser = _loggedInUser.value
                         if (activeMatch != null && (
-                            _loggedInUser.value?.statut != activeMatch.statut ||
-                            _loggedInUser.value?.photo != activeMatch.photo ||
-                            _loggedInUser.value?.photoUrl != activeMatch.photoUrl
+                            curUser?.statut != activeMatch.statut ||
+                            curUser?.nom != activeMatch.nom ||
+                            curUser?.prenom != activeMatch.prenom ||
+                            curUser?.role != activeMatch.role ||
+                            curUser?.telephone != activeMatch.telephone ||
+                            curUser?.region != activeMatch.region ||
+                            curUser?.matricule != activeMatch.matricule ||
+                            curUser?.photo != activeMatch.photo ||
+                            curUser?.photoUrl != activeMatch.photoUrl
                         )) {
                             _loggedInUser.value = activeMatch
                             sessionManager.saveSession(activeMatch)
@@ -1328,15 +1477,47 @@ class SurveyViewModel(application: Application) : AndroidViewModel(application) 
         pullFormsFromSupabase()
     }
 
+    private suspend fun ensureNotificationBaselineBeforePull() {
+        val appContext = getApplication<Application>()
+        if (NotificationStateStore.isBaselineSeeded(appContext)) return
+        val existingAnnonces = allAnnonces.value
+        val existingPublishedQuests = allQuestionnaires.value.filter {
+            NotificationStateStore.isQuestionnairePublished(it)
+        }
+        if (existingAnnonces.any { !it.idAnnonce.startsWith("ann-default") } || existingPublishedQuests.isNotEmpty()) {
+            NotificationStateStore.seedBaseline(
+                context = appContext,
+                annonceIds = existingAnnonces.map { it.idAnnonce },
+                questionnaireIds = existingPublishedQuests.map { it.idQuestionnaire }
+            )
+        }
+    }
+
+    private suspend fun ensureNotificationBaselineAfterPull() {
+        val appContext = getApplication<Application>()
+        if (NotificationStateStore.isBaselineSeeded(appContext)) return
+        val annonces = allAnnonces.value
+        val publishedQuests = repository.getAllQuestionnairesRaw().filter {
+            NotificationStateStore.isQuestionnairePublished(it)
+        }
+        NotificationStateStore.seedBaseline(
+            context = appContext,
+            annonceIds = annonces.map { it.idAnnonce },
+            questionnaireIds = publishedQuests.map { it.idQuestionnaire }
+        )
+    }
+
     fun pullFormsFromSupabase() {
         viewModelScope.launch {
             try {
                 _isPullingForm.value = true
+                ensureNotificationBaselineBeforePull()
                 val user = _loggedInUser.value ?: currentUser.value
                 val enqueteurId = if (user != null && !user.role.equals("ADMIN", ignoreCase = true)) user.idUser else null
                 val userRole = user?.role
                 val result = syncService.pullFormsAndSchemaFromSupabase(enqueteurId, userRole)
                 _lastRealtimeSyncTime.value = System.currentTimeMillis()
+                ensureNotificationBaselineAfterPull()
 
                 _pullFormStatus.value = Pair(result.message, !result.success)
                 refreshLoggedInUserInternal()
@@ -1377,12 +1558,14 @@ class SurveyViewModel(application: Application) : AndroidViewModel(application) 
                     repository.cleanDraftQuestionnaires()
                 } catch (_: Exception) {}
 
+                ensureNotificationBaselineBeforePull()
                 val user = _loggedInUser.value
                 val enqueteurId = if (user != null && !user.role.equals("ADMIN", ignoreCase = true)) user.idUser else null
                 val userRole = user?.role
                 // 1. Pull questions & options from Supabase immédiatement
                 val result = syncService.pullFormsAndSchemaFromSupabase(enqueteurId, userRole)
                 _pullFormStatus.value = Pair(result.message, !result.success)
+                ensureNotificationBaselineAfterPull()
 
                 // 2. Sync pending surveys for this enqueteur if online
                 if (isConnectedAndOnline.value) {
@@ -1527,8 +1710,6 @@ class SurveyViewModel(application: Application) : AndroidViewModel(application) 
         if (currentQ?.question?.estCodeUnique == true && _codeUnique.value != text) {
             _codeUnique.value = text
             checkCodeDuplicateDebounced(text)
-        } else if (currentQ != null && isPhoneQuestion(currentQ.question.libelle, currentQ.question.type) && text.isNotBlank()) {
-            checkPhoneDuplicateDebounced(questionId, text)
         } else {
             recalculateValidation()
         }
@@ -1763,50 +1944,6 @@ class SurveyViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
             recalculateValidation()
-        }
-    }
-
-    private var phoneDuplicateCheckJob: Job? = null
-    fun checkPhoneDuplicateDebounced(questionId: Long, phoneText: String) {
-        phoneDuplicateCheckJob?.cancel()
-        phoneDuplicateCheckJob = viewModelScope.launch {
-            kotlinx.coroutines.delay(350)
-            val currentCode = _codeUnique.value.trim()
-            val match = repository.checkPhoneDuplicate(phoneText, excludeCode = currentCode)
-            if (match != null) {
-                val warning = "⚠️ Doublon critique : Ce numéro est déjà enregistré dans l'enquête #${match.id_enquete} (Code: ${match.code_unique})"
-                val updatedErrors = _validationState.value.fieldErrors.toMutableMap()
-                updatedErrors[questionId] = warning
-                _validationState.value = _validationState.value.copy(
-                    fieldErrors = updatedErrors,
-                    respondentDuplicateWarning = warning,
-                    phoneDuplicateWarning = warning,
-                    isReadyToSubmit = false
-                )
-            } else {
-                val updatedErrors = _validationState.value.fieldErrors.toMutableMap()
-                if (updatedErrors[questionId]?.contains("Doublon critique") == true) {
-                    updatedErrors.remove(questionId)
-                }
-                _validationState.value = _validationState.value.copy(
-                    fieldErrors = updatedErrors,
-                    respondentDuplicateWarning = null,
-                    phoneDuplicateWarning = null
-                )
-                recalculateValidation()
-            }
-        }
-    }
-
-    private fun checkRespondentDuplicate(questionId: Long, value: String) {
-        viewModelScope.launch {
-            val existingCode = repository.checkResponseDuplicate(questionId, value)
-            val current = _validationState.value
-            _validationState.value = current.copy(
-                respondentDuplicateWarning = if (existingCode != null) {
-                    "Doublon potentiel : Ce répondant/téléphone est déjà enregistré dans l'enquête '$existingCode' !"
-                } else null
-            )
         }
     }
 
@@ -2048,11 +2185,11 @@ class SurveyViewModel(application: Application) : AndroidViewModel(application) 
      */
     fun saveDraftLocally(onComplete: (Boolean, String) -> Unit = { _, _ -> }) {
         val q = questionnaire.value ?: run {
-            onComplete(false, "Tsy misy questionnaire mavitrika")
+            onComplete(false, "Aucun questionnaire actif")
             return
         }
         val u = _loggedInUser.value ?: run {
-            onComplete(false, "Mila miditra amin'ny kaonty aloha")
+            onComplete(false, "Veuillez d'abord vous connecter")
             return
         }
         val qList = questions.value
@@ -2071,11 +2208,11 @@ class SurveyViewModel(application: Application) : AndroidViewModel(application) 
                 )
                 result.onSuccess {
                     sessionManager.clearFormDraft(q.idQuestionnaire)
-                    _formMessage.value = Pair("Voatahiry soa aman-tsara amin'ny local SQLite ny fanadihadiana ($submittedCode)", false)
-                    syncService.addLog("Fiche $submittedCode voatahiry eo an-toerana ao amin'ny SQLite.", false)
-                    onComplete(true, "Voatahiry ao amin'ny finday ny fanadihadiana!")
+                    _formMessage.value = Pair("Brouillon $submittedCode enregistré localement dans SQLite avec succès.", false)
+                    syncService.addLog("Fiche $submittedCode enregistrée localement dans SQLite.", false)
+                    onComplete(true, "Brouillon enregistré sur l'appareil !")
                 }.onFailure { err ->
-                    _formMessage.value = Pair(err.localizedMessage ?: "Tsy nahomby ny fitahirizana", true)
+                    _formMessage.value = Pair(err.localizedMessage ?: "Échec de l'enregistrement", true)
                     onComplete(false, err.localizedMessage ?: "Erreur")
                 }
             } catch (e: Exception) {
@@ -2150,9 +2287,9 @@ class SurveyViewModel(application: Application) : AndroidViewModel(application) 
                     syncService.addLog("Fiche $submittedCode enregistrée en local (SQLite) et synchronisée.", true)
                     syncService.syncSingleById(newEnqueteId)
                 } else {
-                    val msg = "Enquête $submittedCode enregistrée localement dans SQLite sans perte. Voatahiry mandrakizay amin'ny local!"
+                    val msg = "Enquête $submittedCode enregistrée localement dans SQLite en toute sécurité."
                     _formMessage.value = Pair(msg, false)
-                    syncService.addLog("Fiche $submittedCode voatahiry soa aman-tsara ao amin'ny SQLite (Hors-ligne).", false)
+                    syncService.addLog("Fiche $submittedCode enregistrée localement dans SQLite (Hors-ligne).", false)
                 }
             }.onFailure { err ->
                 _formMessage.value = Pair(err.localizedMessage ?: "Erreur d'enregistrement", true)
@@ -2270,7 +2407,7 @@ class SurveyViewModel(application: Application) : AndroidViewModel(application) 
 
         val qTitle = allQuestionnaires.value.find { it.idQuestionnaire == id }?.titre
         if (qTitle != null) {
-            _liveUpdateNotification.value = "✅ Questionnaire « $qTitle » voasafidy."
+            _liveUpdateNotification.value = "✅ Questionnaire « $qTitle » sélectionné."
         }
     }
 
